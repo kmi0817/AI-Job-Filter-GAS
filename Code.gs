@@ -58,6 +58,11 @@ function processThread(thread, { geminiApiKey, notionToken, notionDbId }) {
   });
 
   Logger.log(JSON.stringify(finalJobs, null, 2));
+
+  // 노션 등록
+  finalJobs.forEach((data) => {
+    insertJobtoNotion(notionToken, notionDbId, data);
+  });
 }
 
 function extractLinks(emailBody) {
@@ -159,6 +164,74 @@ ${jobDescription}`;
   } catch (e) {
     Logger.log(`AI 에러 발생: ${e.toString()}`);
     return { isSkipped: true };
+  }
+}
+
+function insertJobtoNotion(token, id, data) {
+  const url = "https://api.notion.com/v1/pages";
+  const payload = {
+    parent: { database_id: id },
+    properties: {
+      title: {
+        title: [{ text: { content: data.기업명 || "회사명 없음" } }],
+      },
+      "지원 페이지": { url: data["지원 페이지"] },
+      진행상태: { status: { name: "지원 전" } },
+    },
+  };
+
+  if (!!data.마감일) {
+    payload["properties"]["마감일"] = { date: { start: data.마감일 } };
+  }
+
+  if (!!data["신입/경력"]) {
+    payload["properties"]["신입/경력"] = {
+      select: { name: data["신입/경력"] },
+    };
+  }
+
+  if (!!data.모집유형) {
+    payload["properties"]["모집유형"] = { select: { name: data.모집유형 } };
+  }
+
+  if (!!data.직무) {
+    payload["properties"]["직무"] = {
+      rich_text: [{ text: { content: data.직무 } }],
+    };
+  }
+
+  if (Array.isArray(data.기업구분) && data.기업구분.length > 0) {
+    payload["properties"]["기업구분"] = {
+      multi_select: data.기업구분.map((tag) => {
+        return { name: tag.replace(/,/g, "") };
+      }),
+    };
+  }
+
+  const options = {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Notion-Version": "2022-06-28",
+      "Content-Type": "application/json",
+    },
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true,
+  };
+
+  try {
+    const response = UrlFetchApp.fetch(url, options);
+    const responseCode = response.getResponseCode();
+
+    if (responseCode === 200 || responseCode === 201) {
+      Logger.log(`노션 등록 성공 (${data.기업명})`);
+    } else {
+      Logger.log(
+        `노션 등록 실패 (${data.기업명}): ${responseCode} ${response.getContentText()}`,
+      );
+    }
+  } catch (e) {
+    Logger.log(`노션 등록 중 에러 발생: (${data.기업명}) ${e.toString()}`);
   }
 }
 
