@@ -43,16 +43,21 @@ function processThread(thread, { geminiApiKey, notionToken, notionDbId }) {
     return;
   }
 
+  const responses = fetchMultipleWebPages(jobLinks);
   const finalJobs = [];
 
-  jobLinks.forEach((link) => {
-    const content = fetchWebPageContent(link);
-    const result = analyzeJobWithGemini(content, geminiApiKey);
+  responses.forEach((response, index) => {
+    if (response.getResponseCode() !== 200) return "";
+
+    const result = analyzeJobWithGemini(
+      cleanHtmlText(response.getContentText()),
+      geminiApiKey,
+    );
 
     if (result.isSkipped) {
       Logger.log("해당 공고는 조건에 맞지 않습니다.");
     } else {
-      result["지원 페이지"] = link;
+      result["지원 페이지"] = jobLinks[index];
       finalJobs.push(result);
     }
   });
@@ -85,29 +90,21 @@ function extractLinks(emailBody) {
   return [];
 }
 
-function fetchWebPageContent(targetUrl) {
-  try {
-    const response = UrlFetchApp.fetch(targetUrl, {
-      followRedirect: true,
-      muteHttpExceptions: true,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-      },
-    });
+function fetchMultipleWebPages(urls) {
+  Logger.log(`총 ${urls.length}개 링크 크롤링 시작 (병렬)`);
 
-    if (response.getResponseCode() !== 200) return "";
+  const requests = urls.map((url) => ({
+    url: url,
+    method: "GET",
+    followRedirect: true,
+    muteHttpExceptions: true,
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    },
+  }));
 
-    const html = response.getContentText();
-    const text = html
-      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
-      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ");
-    return text;
-  } catch (error) {
-    return ""; // 크롤링 차단 등의 이슈로 실패 시 빈 값 반환
-  }
+  return UrlFetchApp.fetchAll(requests);
 }
 
 function analyzeJobWithGemini(jobDescription, apiKey) {
@@ -233,6 +230,15 @@ function insertJobtoNotion(token, id, data) {
   } catch (e) {
     Logger.log(`노션 등록 중 에러 발생: (${data.기업명}) ${e.toString()}`);
   }
+}
+
+function cleanHtmlText(html) {
+  return html
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function getEnvVariables() {
