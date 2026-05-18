@@ -13,7 +13,7 @@ function processTodayJobEmails() {
   const searchQuery = `after:${formattedDate} (from:smartAI@jobkorea.co.kr OR from:recommend-noreply@mail.wantedlab.com)`;
 
   // 2. 검색 쿼리에 맞는 메일 스레드 패치
-  const threads = GmailApp.search(searchQuery, 0, 1);
+  const threads = GmailApp.search(searchQuery, 0, 10);
 
   if (threads.length === 0) {
     Logger.log("오늘 새로 들어온 채용 메일이 없습니다.");
