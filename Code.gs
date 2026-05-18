@@ -44,28 +44,11 @@ function processThread(thread, { geminiApiKey, notionToken, notionDbId }) {
   }
 
   const responses = fetchMultipleWebPages(jobLinks);
-  const finalJobs = [];
 
-  responses.forEach((response, index) => {
-    if (response.getResponseCode() !== 200) return "";
-
-    const result = analyzeJobWithGemini(
-      cleanHtmlText(response.getContentText()),
-      geminiApiKey,
-    );
-
-    if (result.isSkipped) {
-      Logger.log("해당 공고는 조건에 맞지 않습니다.");
-    } else {
-      result["지원 페이지"] = jobLinks[index];
-      finalJobs.push(result);
-    }
-  });
-
-  Logger.log(JSON.stringify(finalJobs, null, 2));
+  const validJobs = bulkAnalyzeWithGemini(jobLinks, responses, geminiApiKey);
 
   // 노션 등록
-  finalJobs.forEach((data) => {
+  validJobs.forEach((data) => {
     insertJobtoNotion(notionToken, notionDbId, data);
   });
 }
@@ -107,61 +90,67 @@ function fetchMultipleWebPages(urls) {
   return UrlFetchApp.fetchAll(requests);
 }
 
-function analyzeJobWithGemini(jobDescription, apiKey) {
+function bulkAnalyzeWithGemini(jobLinks, contentResponses, apiKey) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${apiKey}`;
+  const requests = [];
+  const validLinks = [];
 
-  const prompt = `
-당신은 채용 공고를 분석하여 규격화된 JSON 데이터를 생성하는 전문가입니다.
-제공된 [공고내용]을 분석하여 반드시 요구하는 JSON 배열 포맷으로만 응답하세요. 마크다운 기호(\`\`\`)는 절대 포함하지 마세요.
+  contentResponses.forEach((response, index) => {
+    if (response.getResponseCode() !== 200) return;
 
-[필터링 규칙]
-다음 조건 중 하나라도 해당하면, 해당 공고 객체의 "isSkipped" 값을 true로 설정하고, 나머지 필드(기업명, 직무 등)는 모두 빈 문자열("") 또는 빈 객체로 채우세요.
-- 요구 경력이 '4년 차 이상'인 경우 (단, 2년차~8년차처럼 3년차 이하가 포함된다면 허용, 경력 무관은 수용)
-- C, C++, C#, .NET이 필수 자격 요건인 경우
+    const cleanedContent = cleanHtmlText(response.getContentText());
+    const prompt = buildPrompt(cleanedContent);
 
-[출력 포맷 예시]
-{
-  "isSkipped": false,
-  "기업명": "무신사",
-  "직무": "Backend Engineer",
-  "마감일": "2026-06-30",
-  "모집유형": "계약직",
-  "기업구분": ["중소", "50인 미만"],
-  "신입/경력": "무관"
-}
-
-[작성 지침]
-1. 모집유형 종류: 계약직, 채용형인턴, 체험형인턴, 정규직 중 선택 (모르겠다면 공백)
-2. 신입/경력 종류: 무관, 신입, 경력1년이상, 경력2년이상, 경력3년이상 중 선택. 예시: 2년차-7년차라면 최소 단위인 경력2년이상, 신입-2년차라면 신입 선택
-3. 상시 채용이거나 마감일을 찾을 수 없다면 "마감일"은 null로 응답
-4. 마감일 필드는 시간까지 명시돼 있다면 "YYYY-MM-DDTHH:mm+09:00" 포맷으로, 시간이 없다면 "YYYY-MM-DD" 포맷으로 작성
-5. 채용공고에서 값을 찾을 수 없는 필드는 모두 null로 응답
-
-[공고내용]
-${jobDescription}`;
-
-  try {
-    const response = UrlFetchApp.fetch(url, {
+    requests.push({
+      url: url,
       method: "POST",
       contentType: "application/json",
       payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+      muteHttpExceptions: true,
     });
 
-    let resultText = JSON.parse(
-      response.getContentText(),
-    ).candidates[0].content.parts[0].text.trim();
-    Logger.log("Gemini 원본 응답:\n" + resultText);
+    validLinks.push(jobLinks[index]);
+  });
 
-    // 혹시 모를 마크다운 기호 제거 안전장치
-    resultText = resultText
-      .replace(/```json/g, "")
-      .replace(/```/g, "")
-      .trim();
-    return JSON.parse(resultText);
-  } catch (e) {
-    Logger.log(`AI 에러 발생: ${e.toString()}`);
-    return { isSkipped: true };
-  }
+  if (requests.length === 0) return [];
+
+  Logger.log(`총 ${requests.length}개 공고 병렬 분석 시작`);
+
+  const responses = UrlFetchApp.fetchAll(requests);
+  const validJobs = [];
+
+  responses.forEach((response, index) => {
+    try {
+      if (response.getResponseCode() !== 200) {
+        Logger.log(`AI 실패: ${response.getContentText}`);
+        return;
+      }
+
+      const resultText = JSON.parse(
+        response.getContentText(),
+      ).candidates[0].content.parts[0].text.trim();
+      // Logger.log("Gemini 원본 응답:\n" + resultText);
+
+      // 혹시 모를 마크다운 기호 제거 안전장치
+      const result = JSON.parse(
+        resultText
+          .replace(/```json/g, "")
+          .replace(/```/g, "")
+          .trim(),
+      );
+
+      if (!result.isSkipped) {
+        result["지원 페이지"] = validLinks[index];
+        validJobs.push(result);
+
+        Logger.log(`AI 분석 완료 (${result.기업명})`);
+      }
+    } catch (e) {
+      Logger.log(`AI 결과 파싱 중 에러 발생: ${e.toString()}`);
+    }
+  });
+
+  return validJobs;
 }
 
 function insertJobtoNotion(token, id, data) {
@@ -230,6 +219,38 @@ function insertJobtoNotion(token, id, data) {
   } catch (e) {
     Logger.log(`노션 등록 중 에러 발생: (${data.기업명}) ${e.toString()}`);
   }
+}
+
+function buildPrompt(jobDescription) {
+  return `
+당신은 채용 공고를 분석하여 규격화된 JSON 데이터를 생성하는 전문가입니다.
+제공된 [공고내용]을 분석하여 반드시 요구하는 JSON 배열 포맷으로만 응답하세요. 마크다운 기호(\`\`\`)는 절대 포함하지 마세요.
+
+[필터링 규칙]
+다음 조건 중 하나라도 해당하면, 해당 공고 객체의 "isSkipped" 값을 true로 설정하고, 나머지 필드(기업명, 직무 등)는 모두 빈 문자열("") 또는 빈 객체로 채우세요.
+- 요구 경력이 '4년 차 이상'인 경우 (단, 2년차~8년차처럼 3년차 이하가 포함된다면 허용, 경력 무관은 수용)
+- C, C++, C#, .NET이 필수 자격 요건인 경우
+
+[출력 포맷 예시]
+{
+  "isSkipped": false,
+  "기업명": "무신사",
+  "직무": "Backend Engineer",
+  "마감일": "2026-06-30",
+  "모집유형": "계약직",
+  "기업구분": ["중소", "50인 미만"],
+  "신입/경력": "무관"
+}
+
+[작성 지침]
+1. 모집유형 종류: 계약직, 채용형인턴, 체험형인턴, 정규직 중 선택 (모르겠다면 공백)
+2. 신입/경력 종류: 무관, 신입, 경력1년이상, 경력2년이상, 경력3년이상 중 선택. 예시: 2년차-7년차라면 최소 단위인 경력2년이상, 신입-2년차라면 신입 선택
+3. 상시 채용이거나 마감일을 찾을 수 없다면 "마감일"은 null로 응답
+4. 마감일 필드는 시간까지 명시돼 있다면 "YYYY-MM-DDTHH:mm+09:00" 포맷으로, 시간이 없다면 "YYYY-MM-DD" 포맷으로 작성
+5. 채용공고에서 값을 찾을 수 없는 필드는 모두 null로 응답
+
+[공고내용]
+${jobDescription}`;
 }
 
 function cleanHtmlText(html) {
