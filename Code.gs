@@ -31,7 +31,38 @@ function processTodayJobEmails() {
   });
 }
 
-function processThread(thread, { geminiApiKey, notionToken, notionDbId }) {}
+function processThread(thread, { geminiApiKey, notionToken, notionDbId }) {
+  const messages = thread.getMessages();
+  const lastMessage = messages[messages.length - 1];
+  const bodyText = lastMessage.getPlainBody();
+
+  const jobLinks = extractLinks(bodyText);
+
+  if (jobLinks.length === 0) {
+    Logger.log("추출된 채용 링크가 없습니다.");
+    return;
+  }
+}
+
+function extractLinks(emailBody) {
+  const patterns = [
+    /View job: ([\S]+)\/?trackingId/g, // LinkedIn
+    /보러 가기 > \([\s]+([\S]+)\s+\)/g, // Wanted 1
+    /더 알아보기\s+<(\S+)>/g, // Wanted 2
+    /공고 보러가기\s+<(\S+)>/g, // Jobkorea 1
+    /\s+<(https:\/\/www\.jobkorea\.co\.kr\S+)>/g, // Jobkorea 2
+  ];
+
+  for (const pattern of patterns) {
+    const links = [...emailBody.matchAll(pattern)].map((m) => m[1]);
+
+    if (links.length > 0) {
+      return [...new Set(links)];
+    }
+  }
+
+  return [];
+}
 
 function getEnvVariables() {
   const scriptProperties = PropertiesService.getScriptProperties();
