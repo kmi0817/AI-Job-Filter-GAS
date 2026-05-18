@@ -130,7 +130,7 @@ function bulkAnalyzeWithGemini(jobLinks, contentResponses, apiKey) {
   responses.forEach((response, index) => {
     try {
       if (response.getResponseCode() !== 200) {
-        Logger.log(`AI 실패: ${response.getContentText}`);
+        Logger.log(`AI 실패: ${response.getContentText()}`);
         return;
       }
 
