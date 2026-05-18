@@ -43,11 +43,13 @@ function processThread(thread, { geminiApiKey, notionToken, notionDbId }) {
     return;
   }
 
+  // 1. 병렬 채용공고 웹 페이지 수집
   const responses = fetchMultipleWebPages(jobLinks);
 
+  // 2. 병렬 AI 분석 요청
   const validJobs = bulkAnalyzeWithGemini(jobLinks, responses, geminiApiKey);
 
-  // 노션 등록
+  // 3. 노션 등록 (순차 처리)
   validJobs.forEach((data) => {
     insertJobtoNotion(notionToken, notionDbId, data);
   });
@@ -73,6 +75,9 @@ function extractLinks(emailBody) {
   return [];
 }
 
+/**
+ * 채용공고 링크에 접속해 본문을 읽어오는 함수
+ */
 function fetchMultipleWebPages(urls) {
   Logger.log(`총 ${urls.length}개 링크 크롤링 시작 (병렬)`);
 
@@ -90,6 +95,9 @@ function fetchMultipleWebPages(urls) {
   return UrlFetchApp.fetchAll(requests);
 }
 
+/**
+ * Gemini를 통해 채용공고를 조건에 맞게 필터링하고 필요한 정보들만 뽑아 JSON 배열로 반환하는 함수
+ */
 function bulkAnalyzeWithGemini(jobLinks, contentResponses, apiKey) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${apiKey}`;
   const requests = [];
@@ -153,6 +161,10 @@ function bulkAnalyzeWithGemini(jobLinks, contentResponses, apiKey) {
   return validJobs;
 }
 
+/**
+ * 노션의 채용공고DB에 등록하는 함수
+ * 노션의 초당 3회 Rate Limit 때문에 순차 처리
+ */
 function insertJobtoNotion(token, id, data) {
   const url = "https://api.notion.com/v1/pages";
   const payload = {
