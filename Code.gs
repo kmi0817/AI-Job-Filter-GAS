@@ -4,13 +4,7 @@ function myFunction() {
 
 function processTodayJobEmails() {
   // 1. 검색 조건 설정
-  const today = new Date();
-  const formattedDate = Utilities.formatDate(
-    today,
-    Session.getScriptTimeZone(),
-    "yyyy/MM/dd",
-  );
-  const searchQuery = `after:${formattedDate} (from:smartAI@jobkorea.co.kr OR from:recommend-noreply@mail.wantedlab.com)`;
+  const searchQuery = `newer_than:1d (from:smartAI@jobkorea.co.kr OR from:recommend-noreply@mail.wantedlab.com)`;
 
   // 2. 검색 쿼리에 맞는 메일 스레드 패치
   const threads = GmailApp.search(searchQuery, 0, 10);
